@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tanışma Uygulaması</title>
+<style>
+body { margin:0; font-family: Arial; background:#111; color:white; }
+header { padding:15px; text-align:center; font-size:22px; background:#222; }
+input, button { padding:10px; margin:5px; border-radius:5px; border:none; width:calc(100% - 22px); }
+#loginDiv, #profileDiv, #matchDiv, #chatDiv { display:none; padding:10px; }
+.profileImg { width:80px; height:80px; border-radius:50%; object-fit:cover; }
+#messages { max-height:300px; overflow-y:auto; border:1px solid #333; padding:5px; margin-top:10px; }
+.message { margin:5px 0; }
+.swipeBtn { padding:10px 20px; margin:5px; width:45%; }
+</style>
+</head>
+<body>
+<header>🔥 Tanışma Uygulaması</header>
+
+<!-- Login / Register -->
+<div id="loginDiv">
+  <h3>Giriş / Kayıt</h3>
+  <input type="email" id="email" placeholder="Email"><br>
+  <input type="password" id="password" placeholder="Şifre"><br>
+  <button id="registerBtn">Kayıt Ol</button>
+  <button id="loginBtn">Giriş Yap</button>
+</div>
+
+<!-- Profile -->
+<div id="profileDiv">
+  <h3>Profil</h3>
+  <input type="text" id="username" placeholder="Kullanıcı Adı"><br>
+  <input type="text" id="bio" placeholder="Biyografi"><br>
+  <input type="file" id="photo"><br>
+  <button id="saveProfileBtn">Kaydet</button>
+  <button id="logoutBtn">Çıkış</button>
+</div>
+
+<!-- Match / Swipe -->
+<div id="matchDiv">
+  <h3>Eşleşmeler</h3>
+  <div id="currentUser"></div>
+  <button class="swipeBtn" id="likeBtn">👍 Beğen</button>
+  <button class="swipeBtn" id="skipBtn">👎 Geç</button>
+</div>
+
+<!-- Chat -->
+<div id="chatDiv">
+  <h3>Sohbet</h3>
+  <div id="messages"></div>
+  <input type="text" id="chatInput" placeholder="Mesaj yaz"><button id="sendBtn">Gönder</button>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js";
+import { getDatabase, ref, set, get, push, onValue, child } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-database.js";
+import { getStorage, ref as sRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-storage.js";
+
+// Firebase config
+const firebaseConfig = {
+    apiKey: "AIzaSyCIlwjvUxAr04oBurLx-kP-_4onApRf3zQ",
+    authDomain: "online-silah-oyunu.firebaseapp.com",
+    projectId: "online-silah-oyunu",
+    storageBucket: "online-silah-oyunu.firebasestorage.app",
+    messagingSenderId: "1033224116244",
+    appId: "1:1033224116244:web:22e1c4504f17812c1b2f01",
+    measurementId: "G-CRQFR9HRFQ"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getDatabase(app);
+const storage = getStorage(app);
+
+// Divler
+const loginDiv = document.getElementById("loginDiv");
+const profileDiv = document.getElementById("profileDiv");
+const matchDiv = document.getElementById("matchDiv");
+const chatDiv = document.getElementById("chatDiv");
+
+// Kullanıcı durumunu dinle
+onAuthStateChanged(auth, user=>{
+  if(user){
+    loginDiv.style.display="none";
+    profileDiv.style.display="block";
+    matchDiv.style.display="block";
+  }else{
+    loginDiv.style.display="block";
+    profileDiv.style.display="none";
+    matchDiv.style.display="none";
+  }
+});
+
+// Butonlar
+document.getElementById("registerBtn").addEventListener("click",register);
+document.getElementById("loginBtn").addEventListener("click",login);
+document.getElementById("logoutBtn").addEventListener("click",()=>signOut(auth));
+document.getElementById("saveProfileBtn").addEventListener("click",saveProfile);
+document.getElementById("likeBtn").addEventListener("click",likeUser);
+document.getElementById("skipBtn").addEventListener("click",skipUser);
+document.getElementById("sendBtn").addEventListener("click",sendMessage);
+
+// Kayıt
+function register(){
+  const email = document.getElementById("email").value;
+  const password = document.getElementById("password").value;
+  createUserWithEmailAndPassword(auth,email,password)
+  .then(()=>alert("Kayıt başarılı!"))
+  .catch(e=>alert(e.message));
+}
+
+// Giriş
+function login(){
+  const email = document.getElementById("email").value;
+  const password = document.getElementById("password").value;
+  signInWithEmailAndPassword(auth,email,password)
+  .then(()=>alert("Giriş başarılı!"))
+  .catch(e=>alert(e.message));
+}
+
+// Profil kaydet
+async function saveProfile(){
+  const username = document.getElementById("username").value;
+  const bio = document.getElementById("bio").value;
+  const photoFile = document.getElementById("photo").files[0];
+  let photoURL="";
+  if(photoFile){
+    const storageRef = sRef(storage, 'profiles/'+auth.currentUser.uid);
+    await uploadBytes(storageRef,photoFile);
+    photoURL = await getDownloadURL(storageRef);
+  }
+  set(ref(db,'users/'+auth.currentUser.uid),{username,bio,photoURL});
+  alert("Profil kaydedildi");
+}
+
+// Eşleşme sistemi
+let currentMatchIndex=0;
+let matchUsers=[];
+onAuthStateChanged(auth,user=>{
+  if(user){
+    const usersRef = ref(db,'users');
+    get(usersRef).then(snapshot=>{
+      matchUsers=[];
+      snapshot.forEach(child=>{
+        if(child.key!==user.uid) matchUsers.push({id:child.key,...child.val()});
+      });
+      showNextMatch();
+    });
+  }
+});
+
+function showNextMatch(){
+  if(currentMatchIndex>=matchUsers.length){ document.getElementById("currentUser").innerText="Eşleşme yok"; return; }
+  const u = matchUsers[currentMatchIndex];
+  document.getElementById("currentUser").innerText=`${u.username}: ${u.bio}`;
+}
+
+function likeUser(){ currentMatchIndex++; showNextMatch(); openChat(); }
+function skipUser(){ currentMatchIndex++; showNextMatch(); }
+
+// Sohbet
+function openChat(){ chatDiv.style.display="block"; }
+function sendMessage(){
+  const msg = document.getElementById("chatInput").value;
+  if(!msg) return;
+  const chatRef = ref(db,'chats/'+auth.currentUser.uid+'/'+matchUsers[currentMatchIndex-1].id);
+  push(chatRef,{from:auth.currentUser.uid,text:msg});
+  document.getElementById("chatInput").value="";
+}
+
+// Mesajları dinle
+onAuthStateChanged(auth,user=>{
+  if(user){
+    onValue(ref(db,'chats/'+user.uid),snapshot=>{
+      const messagesDiv = document.getElementById("messages");
+      messagesDiv.innerHTML="";
+      snapshot.forEach(child=>{
+        const m = child.val();
+        const div = document.createElement("div");
+        div.className="message";
+        div.innerText=`${m.from}: ${m.text}`;
+        messagesDiv.appendChild(div);
+      });
+    });
+  }
+});
+</script>
+</body>
+</html>
